@@ -1,0 +1,17 @@
+{
+  "source": "rtsp://127.0.0.1:8554/cam01",
+  "runtime": {
+    "proc_fps": 3.0,
+    "show": false
+  },
+  "alarm": {
+    "enabled": true,
+    "save_dir": "data/alarms",
+    "cooldown_sec": 30.0
+  },
+  "rtsp": {
+    "transport": "tcp",
+    "reconnect_attempts": 5,
+    "reconnect_backoff_sec": 2.0
+  }
+}

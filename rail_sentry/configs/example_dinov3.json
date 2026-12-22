@@ -1,0 +1,13 @@
+{
+  "source": "test.mp4",
+  "background": {
+    "diff_backend": "dinov3",
+    "dinov3_infer_size": 1024,
+    "dinov3_thresh": 0.10,
+    "dinov3_layer_idx": 8
+  },
+  "runtime": {
+    "proc_fps": 3.0,
+    "show": false
+  }
+}

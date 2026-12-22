@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Runtime outputs / local data
+data/
+logs/
+.screenshots/
+*.log
+
+# Model weights & test videos
+*.pt
+*.pth
+*.safetensors
+*.onnx
+*.mp4
+*.avi
+*.mov
+*.mkv
+
+# Unused duplicate weight directories at repo root
+/dinov2/
+/dinov3/
+/xfeat_hub/
+/yolo26n.pt
+
+# Third-party xfeat extras not required at runtime
+/rail_sentry/weights/xfeat_hub/**/figs/
+/rail_sentry/weights/xfeat_hub/**/notebooks/
+/rail_sentry/weights/xfeat_hub/**/assets/

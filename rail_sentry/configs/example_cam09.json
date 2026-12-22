@@ -1,0 +1,10 @@
+{
+  "source": "cam097698dd_merged.mp4",
+  "runtime": {
+    "proc_fps": 3.0,
+    "show": true
+  },
+  "alarm": {
+    "cooldown_sec": 30.0
+  }
+}
