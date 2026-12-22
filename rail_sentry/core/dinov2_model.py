@@ -41,9 +41,8 @@ class DinoV2Block(nn.Module):
         b, n, c = x.shape
         qkv = self.attn.qkv(self.norm1(x)).reshape(b, n, 3, HEADS, self.head_dim).permute(2, 0, 3, 1, 4)
         q, k, v = qkv[0], qkv[1], qkv[2]
-        attn = (q @ k.transpose(-2, -1)) * self.scale
-        attn = attn.softmax(dim=-1)
-        y = (attn @ v).transpose(1, 2).reshape(b, n, c)
+        y = F.scaled_dot_product_attention(q, k, v)
+        y = y.transpose(1, 2).reshape(b, n, c)
         x = x + self.ls1.gamma * self.attn.proj(y)
         y = self.mlp.fc2(F.gelu(self.mlp.fc1(self.norm2(x))))
         return x + self.ls2.gamma * y

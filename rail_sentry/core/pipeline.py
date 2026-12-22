@@ -96,6 +96,11 @@ class DebrisPipeline:
             allow_remote=self.cfg.verifier.allow_remote,
         )
 
+    def _invalidate_dino_cache(self):
+        for differ in (self.dino_differ, self.dinov3_differ):
+            if differ is not None and hasattr(differ, "invalidate_bg_cache"):
+                differ.invalidate_bg_cache()
+
     @staticmethod
     def _boxes_overlap(a, b, overlap_ratio=0.3):
         ax1, ay1, ax2, ay2 = map(float, a)
@@ -158,6 +163,7 @@ class DebrisPipeline:
     def _restore_slow_from_record(self, record):
         x1, y1, x2, y2 = record["bbox"]
         self.bg.slow[y1:y2, x1:x2] = record["orig_patch"].astype(np.float32)
+        self._invalidate_dino_cache()
 
     def _filter_candidates_with_records(self, candidate_bboxes, frame):
         """对已吸收障碍物区域做消失判断：与保存的原背景比对，匹配则判定为障碍物消失并恢复慢背景。"""
@@ -275,6 +281,7 @@ class DebrisPipeline:
             alarm_min_hits=self.alarm_min_hits,
             occlusion_overlap_thresh=self.occ_overlap_thresh,
         )
+        self._invalidate_dino_cache()
 
     def process(self, frame) -> FrameResult:
         if self.roi_mask is None:
@@ -312,6 +319,7 @@ class DebrisPipeline:
             candidate_bboxes, _ = self.dinov3_differ.diff(
                 frame, bg_slow_u8, valid_mask,
                 thresh=cfg_bg.dinov3_thresh, min_area=cfg_bg.min_debris_area,
+                roi_mask=self.roi_mask,
             )
         elif self.dino_differ is not None:
             if (cfg_bg.dinov2_input or "current").lower() in ("bg_fast", "fast", "fast_slow"):
@@ -320,12 +328,14 @@ class DebrisPipeline:
                 candidate_bboxes, _ = self.dino_differ.diff(
                     fast_u8, bg_slow_u8, self.roi_mask,
                     thresh=cfg_bg.dinov2_thresh, min_area=cfg_bg.min_debris_area,
+                    roi_mask=self.roi_mask,
                 )
             else:
                 # DINOv2 语义差分：当前帧 vs 慢背景，只在 valid_mask（ROI 且非车辆/行人）内统计
                 candidate_bboxes, _ = self.dino_differ.diff(
                     frame, bg_slow_u8, valid_mask,
                     thresh=cfg_bg.dinov2_thresh, min_area=cfg_bg.min_debris_area,
+                    roi_mask=self.roi_mask,
                 )
         else:
             candidate_bboxes, _ = diff_dual_backgrounds(

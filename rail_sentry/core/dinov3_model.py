@@ -92,8 +92,8 @@ class DinoV3ViT(nn.Module):
         self.norm = nn.LayerNorm(DIM, eps=1e-6)
 
     @torch.no_grad()
-    def forward_all_layers(self, x):
-        """返回 {layer(1..DEPTH): patch 特征 [1, C, gh, gw]}（L2 归一化）；仅最后一层过 self.norm"""
+    def forward_all_layers(self, x, max_layer=None):
+        """支持 max_layer 提前退出，避免无用的高层前向计算"""
         b, _, h, w = x.shape
         gh, gw = h // PATCH, w // PATCH
         x = self.patch_embed.proj(x).flatten(2).transpose(1, 2)  # B, HW, C
@@ -102,15 +102,19 @@ class DinoV3ViT(nn.Module):
         x = torch.cat([cls, reg, x], dim=1)
         sin, cos = rope_sincos(gh, gw, x.device, x.dtype)
 
+        stop_at = DEPTH if max_layer is None else min(DEPTH, int(max_layer))
         n_prefix = 1 + NUM_REG
         feats = {}
         for i, blk in enumerate(self.blocks, start=1):
             x = blk(x, sin, cos)
-            patch_tok = x[:, n_prefix:]
-            if i >= DEPTH:
-                patch_tok = self.norm(patch_tok)
-            tok = F.normalize(patch_tok, p=2, dim=-1)
-            feats[i] = tok.reshape(b, gh, gw, DIM).permute(0, 3, 1, 2).contiguous()
+            if max_layer is None or i == stop_at:
+                patch_tok = x[:, n_prefix:]
+                if i >= DEPTH:
+                    patch_tok = self.norm(patch_tok)
+                tok = F.normalize(patch_tok, p=2, dim=-1)
+                feats[i] = tok.reshape(b, gh, gw, DIM).permute(0, 3, 1, 2).contiguous()
+            if i >= stop_at:
+                break
         return feats
 
 

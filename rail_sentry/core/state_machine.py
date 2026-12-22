@@ -59,6 +59,15 @@ class DebrisStateMachine:
             return False
         return (np.count_nonzero(roi) / float(roi.size)) > overlap_thresh
 
+    @staticmethod
+    def _center_dist_ratio(boxA, boxB):
+        """中心点距离 / 两者平均对角线长度，越小越接近"""
+        ax, ay = (boxA[0] + boxA[2]) * 0.5, (boxA[1] + boxA[3]) * 0.5
+        bx, by = (boxB[0] + boxB[2]) * 0.5, (boxB[1] + boxB[3]) * 0.5
+        diagA = np.hypot(boxA[2] - boxA[0], boxA[3] - boxA[1])
+        diagB = np.hypot(boxB[2] - boxB[0], boxB[3] - boxB[1])
+        return float(np.hypot(ax - bx, ay - by) / max(10.0, 0.5 * (diagA + diagB)))
+
     def update(self, detected_bboxes, yolo_mask, curr_frame, bg_slow_u8):
         self.frame_idx += 1
         matched_t, matched_d = set(), set()
@@ -67,18 +76,29 @@ class DebrisStateMachine:
             track.matched_now = False
 
         for t_idx, track in enumerate(self.tracks):
-            best_iou, best_d_idx = 0.0, -1
+            best_score, best_d_idx = 0.0, -1
             for d_idx, det_box in enumerate(detected_bboxes):
                 if d_idx in matched_d:
                     continue
                 iou = self.compute_iou(track.bbox, det_box)
-                if iou > 0.3 and iou > best_iou:
-                    best_iou, best_d_idx = iou, d_idx
+                if iou >= 0.2:
+                    score = 1.0 + iou
+                else:
+                    dist_r = self._center_dist_ratio(track.bbox, det_box)
+                    score = (0.5 - dist_r) if dist_r < 0.5 else 0.0
+                if score > best_score:
+                    best_score, best_d_idx = score, d_idx
 
             if best_d_idx != -1 and not self.is_occluded_by_mask(
                 detected_bboxes[best_d_idx], yolo_mask, self.occlusion_overlap_thresh
             ):
-                track.bbox = detected_bboxes[best_d_idx]
+                # EMA 平滑检测框，抑制 DINO 网格或差分边缘抖动
+                det_b = detected_bboxes[best_d_idx]
+                alpha = 0.4
+                track.bbox = [
+                    int(round(track.bbox[i] * (1.0 - alpha) + det_b[i] * alpha))
+                    for i in range(4)
+                ]
                 track.static_frames += 1
                 track.occluded_frames = 0
                 track.miss_frames = 0

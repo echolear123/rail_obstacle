@@ -6,6 +6,7 @@ import numpy as np
 
 class YoloByteTrackDetector:
     def __init__(self, model_path, classes=None, tracker="bytetrack.yaml", conf=0.25, device=""):
+        import torch
         from ultralytics import YOLO
 
         self.model = YOLO(model_path)
@@ -13,14 +14,15 @@ class YoloByteTrackDetector:
         self.tracker = tracker
         self.conf = conf
         self.device = device or None
+        self.use_half = torch.cuda.is_available() and (not self.device or "cuda" in str(self.device))
 
     def detect(self, frame):
-        """返回当前帧检测框 xyxy 列表"""
         kwargs = dict(
             persist=True,
             tracker=self.tracker,
             classes=self.classes,
             conf=self.conf,
+            half=self.use_half,
             verbose=False,
         )
         if self.device:

@@ -107,57 +107,93 @@ class TextureVerifier(BaseVerifier):
     @staticmethod
     def _crop_and_resize(img, bbox, pad=16, min_size=128):
         h, w = img.shape[:2]
-        x1, y1, x2, y2 = map(int, bbox)
-        x1, y1 = max(0, x1 - pad), max(0, y1 - pad)
-        x2, y2 = min(w, x2 + pad), min(h, y2 + pad)
+        bx1, by1, bx2, by2 = map(int, bbox)
+        bx1, by1 = max(0, bx1), max(0, by1)
+        bx2, by2 = min(w, bx2), min(h, by2)
+        x1, y1 = max(0, bx1 - pad), max(0, by1 - pad)
+        x2, y2 = min(w, bx2 + pad), min(h, by2 + pad)
         crop = img[y1:y2, x1:x2]
         ch, cw = crop.shape[:2]
         scale = 1.0
         if ch < min_size or cw < min_size:
             scale = max(min_size / max(1, ch), min_size / max(1, cw))
             crop = cv2.resize(crop, (int(cw * scale), int(ch * scale)), interpolation=cv2.INTER_LINEAR)
-        return crop, scale
+        # 原始 bbox 在缩放后 crop 内的坐标，用于只统计目标内部关键点
+        inner_box = (
+            (bx1 - x1) * scale,
+            (by1 - y1) * scale,
+            (bx2 - x1) * scale,
+            (by2 - y1) * scale,
+        )
+        return crop, scale, inner_box
 
     def is_real_obstacle(self, curr_frame, bg_slow_u8, bbox):
         """对比疑似框内 [当前帧] 与 [干净慢背景] 的纹理匹配率：
         路面纹理仍高度匹配(位移<5px) -> 光影/反光，返回 False；纹理被破坏 -> 真障碍物，返回 True。
         """
-        crop_curr, scale = self._crop_and_resize(curr_frame, bbox)
-        crop_bg, _ = self._crop_and_resize(bg_slow_u8, bbox)
+        crop_curr, scale, inner_box = self._crop_and_resize(curr_frame, bbox)
+        crop_bg, _, _ = self._crop_and_resize(bg_slow_u8, bbox)
+        ix1, iy1, ix2, iy2 = inner_box
         spatial_tol = 5.0 * scale
 
         if self.backend == "xfeat" and self.xfeat is not None:
             try:
                 out_bg = self.xfeat.detectAndCompute(crop_bg, top_k=256)[0]
                 out_curr = self.xfeat.detectAndCompute(crop_curr, top_k=256)[0]
-                n_bg = len(out_bg["keypoints"])
-                if n_bg < 8:
+                kpts_bg = out_bg["keypoints"].cpu().numpy()
+                if len(kpts_bg) == 0:
                     return True
-                mkpts_bg, mkpts_curr = self.xfeat.match_xfeat(crop_bg, crop_curr, top_k=256)
-                if len(mkpts_bg) == 0:
+                in_bg = (
+                    (kpts_bg[:, 0] >= ix1) & (kpts_bg[:, 0] <= ix2) &
+                    (kpts_bg[:, 1] >= iy1) & (kpts_bg[:, 1] <= iy2)
+                )
+                n_bg = int(in_bg.sum())
+                if n_bg < 6:
                     return True
-                dists = np.linalg.norm(mkpts_bg - mkpts_curr, axis=1)
+
+                # 直接复用已提取描述子做匹配，避免 match_xfeat 重复提取特征，并启用相似度阈值
+                idxs0, idxs1 = self.xfeat.match(
+                    out_bg["descriptors"], out_curr["descriptors"], min_cossim=0.82
+                )
+                if len(idxs0) == 0:
+                    return True
+                mkpts_bg = kpts_bg[idxs0.cpu().numpy()]
+                mkpts_curr = out_curr["keypoints"][idxs1].cpu().numpy()
+                in_m = (
+                    (mkpts_bg[:, 0] >= ix1) & (mkpts_bg[:, 0] <= ix2) &
+                    (mkpts_bg[:, 1] >= iy1) & (mkpts_bg[:, 1] <= iy2)
+                )
+                if not np.any(in_m):
+                    return True
+                dists = np.linalg.norm(mkpts_bg[in_m] - mkpts_curr[in_m], axis=1)
                 static_inliers = int(np.sum(dists < spatial_tol))
                 return (static_inliers / float(n_bg)) < self.inlier_ratio
             except Exception:
-                pass  # 异常时退化到 AKAZE/ORB
+                pass
 
         gray_bg = cv2.cvtColor(crop_bg, cv2.COLOR_BGR2GRAY)
         gray_curr = cv2.cvtColor(crop_curr, cv2.COLOR_BGR2GRAY)
         kp_bg, des_bg = self.fallback_det.detectAndCompute(gray_bg, None)
         kp_curr, des_curr = self.fallback_det.detectAndCompute(gray_curr, None)
 
-        if des_bg is None or len(kp_bg) < 8:
+        if des_bg is None or des_curr is None or len(kp_curr) == 0:
             return True
-        if des_curr is None or len(kp_curr) == 0:
+
+        bg_in_idx = {
+            i for i, k in enumerate(kp_bg)
+            if ix1 <= k.pt[0] <= ix2 and iy1 <= k.pt[1] <= iy2
+        }
+        if len(bg_in_idx) < 6:
             return True
 
         matches = self.bf.match(des_bg, des_curr)
         static_inliers = 0
         for m in matches:
+            if m.queryIdx not in bg_in_idx:
+                continue
             pt_bg = np.array(kp_bg[m.queryIdx].pt)
             pt_curr = np.array(kp_curr[m.trainIdx].pt)
             if np.linalg.norm(pt_bg - pt_curr) < spatial_tol:
                 static_inliers += 1
 
-        return (static_inliers / float(len(kp_bg))) < self.inlier_ratio
+        return (static_inliers / float(len(bg_in_idx))) < self.inlier_ratio
