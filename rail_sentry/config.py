@@ -22,7 +22,6 @@ def resolve_pkg_path(p: str) -> str:
 class ModelConfig:
     yolo_model: str = "weights/yolo26n.pt"
     yolo_classes: list = field(default_factory=lambda: [0, 1, 2, 3, 5, 6, 7])
-    tracker: str = "bytetrack.yaml"
     conf: float = 0.25
     device: str = ""  # 留空自动选择
 
@@ -31,49 +30,24 @@ class ModelConfig:
 class BackgroundConfig:
     init_sample_frames: int = 10
     init_sample_step: int = 2
-    bg_fast_alpha: float = 0.08
     bg_slow_alpha: float = 0.002
-    # 报警达到上限后，把该区域逐步吸收进慢背景的更新速率
-    absorb_alpha: float = 0.05
-    diff_thresh: int = 12
-    min_debris_area: int = 150
+    diff_thresh: int = 18
+    min_debris_area: int = 40
     yolo_dilate_px: int = 20
     # 候选框与车辆/行人掩码重叠比例超过该阈值时，视为被动态目标遮挡：丢弃候选/冻结轨迹
     occ_overlap_thresh: float = 0.3
-    # 差分后端: classic(Lab+Sobel) / dinov2 / dinov3（当前帧 vs 慢背景 语义差分）
-    diff_backend: str = "classic"
-    dinov2_model: str = "weights/dinov2/dinov2_vits14_pretrain.pth"
-    dinov2_infer_size: int = 700
-    dinov2_thresh: float = 0.30
-    dinov2_layer_idx: int = 8
-    # dinov2 差分输入：current(当前帧 vs 慢背景) / bg_fast(快背景 vs 慢背景)
-    dinov2_input: str = "current"
+    # 二阶段 DINOv3 复核模型配置
     dinov3_model: str = "weights/dinov3/vit_small_patch16_dinov3_lvd1689m/model.safetensors"
-    dinov3_infer_size: int = 1024
-    dinov3_thresh: float = 0.10
     dinov3_layer_idx: int = 8
+    dinov3_thresh: float = 0.15
 
 
 @dataclass
 class TemporalConfig:
     confirm_sec: float = 1.0
     max_occlusion_sec: float = 15.0
-    max_miss_sec: float = 0.6
+    max_miss_sec: float = 1.2
     verify_recheck_sec: float = 1.0
-
-
-@dataclass
-class StabConfig:
-    enabled: bool = True
-    max_shift_px: float = 25.0
-
-
-@dataclass
-class VerifierConfig:
-    backend: str = "xfeat"  # xfeat / akaze / orb / none
-    inlier_ratio: float = 0.35
-    xfeat_dirs: list = field(default_factory=lambda: ["weights/xfeat_hub"])
-    allow_remote: bool = False
 
 
 @dataclass
@@ -87,8 +61,6 @@ class AlarmConfig:
     # 且窗口内命中比例 >= window_hit_ratio，才触发报警
     min_duration_sec: float = 10.0
     window_hit_ratio: float = 0.8
-    # 同一 track id 连续报警次数上限，达到后停止报警并把区域吸收进慢背景
-    max_count: int = 3
 
 
 @dataclass
@@ -112,8 +84,6 @@ class AppConfig:
     model: ModelConfig = field(default_factory=ModelConfig)
     background: BackgroundConfig = field(default_factory=BackgroundConfig)
     temporal: TemporalConfig = field(default_factory=TemporalConfig)
-    stab: StabConfig = field(default_factory=StabConfig)
-    verifier: VerifierConfig = field(default_factory=VerifierConfig)
     alarm: AlarmConfig = field(default_factory=AlarmConfig)
     runtime: RuntimeConfig = field(default_factory=RuntimeConfig)
     rtsp: RtspConfig = field(default_factory=RtspConfig)

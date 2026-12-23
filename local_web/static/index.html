@@ -160,17 +160,6 @@
     color: #9b1c16;
   }
   .alarm-empty { color: var(--muted); font-size: 12px; padding: 4px 0; }
-  .event-item {
-    font-size: 12px; padding: 7px 9px; border-radius: 8px;
-    background: rgba(0, 122, 255, 0.08);
-    border: 1px solid rgba(0, 122, 255, 0.16);
-    color: #0a4f9e;
-  }
-  .event-item.cleared {
-    background: rgba(52, 199, 89, 0.10);
-    border-color: rgba(52, 199, 89, 0.22);
-    color: #1f7a37;
-  }
   .state-pill {
     display: inline-block; padding: 3px 9px; border-radius: 999px;
     font-size: 12px; background: rgba(0,0,0,.06); color: var(--muted);
@@ -208,71 +197,25 @@
       <label>推理长边（0=原图）
         <input id="max_side" type="number" value="960" min="0" step="160" title="本地先等比缩放到该长边再送 135，ROI 坐标自动同步缩放">
       </label>
-      <label>差分后端
-        <select id="diff_backend">
-          <option value="dinov2" selected>dinov2</option>
-          <option value="classic">classic</option>
-          <option value="dinov3">dinov3</option>
-        </select>
+      <label>DINOv3 复核阈值
+        <input id="dinov3_thresh" type="number" value="0.15" min="0" step="0.01">
       </label>
-      <label>DINOv2 输入
-        <select id="dinov2_input">
-          <option value="bg_fast" selected>bg_fast vs bg_slow</option>
-          <option value="current">当前帧 vs bg_slow</option>
-        </select>
-      </label>
-      <label>DINOv2 层
-        <input id="dinov2_layer_idx" type="number" value="5" min="1" max="12">
-      </label>
-      <label>DINOv2 阈值
-        <input id="dinov2_thresh" type="number" value="0.35" min="0" step="0.01">
-      </label>
-      <label>DINOv2 推理尺寸
-        <input id="dinov2_infer_size" type="number" value="700" min="112" step="14">
-      </label>
-      <label>YOLO 置信度阈值
-        <input id="yolo_conf" type="number" value="0.25" min="0" max="1" step="0.01" title="低于该置信度的车辆/行人不进入动态掩码，容易漏车导致误报">
-      </label>
-      <label>YOLO 掩码外扩(px)
-        <input id="yolo_dilate_px" type="number" value="20" min="0" step="5" title="车辆框向外扩展像素，覆盖车身阴影">
-      </label>
-      <label>车体遮挡阈值
-        <input id="occ_overlap_thresh" type="number" value="0.3" min="0" max="1" step="0.05" title="候选框与车辆掩码重叠比例超过该值则丢弃/冻结，不报警">
-      </label>
-      <label>经典帧差阈值
-        <input id="diff_thresh" type="number" value="12" min="0" step="1" title="classic 后端 Lab/Sobel 差分阈值">
+      <label>帧差阈值
+        <input id="diff_thresh" type="number" value="18" min="0" step="1" title="当前帧 vs 慢背景的 Lab/结构差分阈值">
       </label>
       <label>最小异物面积
-        <input id="min_debris_area" type="number" value="150" min="0" step="10" title="小于该面积的候选区域丢弃">
-      </label>
-      <label>二阶段复核
-        <select id="verifier">
-          <option value="xfeat" selected>xfeat</option>
-          <option value="akaze">akaze</option>
-          <option value="orb">orb</option>
-          <option value="none">none</option>
-        </select>
-      </label>
-      <label>max_frames（0=完整视频）
-        <input id="max_frames" type="number" value="0" min="0">
+        <input id="min_debris_area" type="number" value="40" min="0" step="10" title="小于该面积的候选区域丢弃；检测小石子需用较小值（40 左右）">
       </label>
       <label>报警最短持续(s)
-        <input id="alarm_min_sec" type="number" value="10" min="0" step="1" title="同一 track id 需在滑窗内持续存在满该秒数且命中率达标才报警">
+        <input id="alarm_min_sec" type="number" value="10" min="0" step="1" title="同一 track id 需持续存在满该秒数才报警">
       </label>
-      <label>滑窗命中率
-        <input id="alarm_hit_ratio" type="number" value="0.8" min="0" max="1" step="0.05" title="最近窗口中该 track id 被命中的帧占比阈值">
-      </label>
-      <label>报警连续次数上限
-        <input id="alarm_max_count" type="number" value="3" min="1" step="1" title="同一障碍物最多连续报警次数，达到后停止报警并开始把区域吸收进慢背景">
-      </label>
-      <label>吸收背景 alpha
-        <input id="absorb_alpha" type="number" value="0.05" min="0.001" max="1" step="0.01" title="达到报警上限后该区域更新进慢背景的 alpha">
-      </label>
-      <label class="check"><input id="stab_enabled" type="checkbox" checked> ORB 防抖</label>
       <label class="check"><input id="alarm_enabled" type="checkbox" checked> 本地保存报警截图</label>
     </div>
     <div class="actions">
       <button id="btnStart" class="primary">开始检测</button>
+      <button id="btnBack" title="后退 10 秒">« 后退10s</button>
+      <button id="btnForward" title="前进 10 秒">前进10s »</button>
+      <button id="btnPause" disabled>暂停并重画 ROI</button>
       <button id="btnStop" class="danger" disabled>停止</button>
       <span id="msg" class="message"></span>
     </div>
@@ -312,22 +255,14 @@
       <span id="statePill" class="state-pill">idle</span>
     </div>
     <div class="metrics">
-      <div class="metric"><div class="k">视频源</div><div class="v" id="mSource">-</div></div>
-      <div class="metric"><div class="k">分辨率 / 源 fps</div><div class="v" id="mResolution">-</div></div>
       <div class="metric"><div class="k">已推理 / 总帧</div><div class="v" id="mProcessed">-</div></div>
       <div class="metric"><div class="k">处理速率</div><div class="v" id="mSpeed">-</div></div>
-      <div class="metric"><div class="k">跳帧步长 / proc_fps</div><div class="v" id="mStep">-</div></div>
       <div class="metric"><div class="k">单帧后端耗时</div><div class="v" id="mInfer">-</div></div>
-      <div class="metric"><div class="k">确认异物 IDs</div><div class="v" id="mConfirmed">-</div></div>
-      <div class="metric"><div class="k">YOLO 动态目标 / 轨迹</div><div class="v" id="mTracks">-</div></div>
       <div class="metric"><div class="k">后端分项耗时</div><div class="v" id="mTimings">-</div></div>
-      <div class="metric"><div class="k">会话</div><div class="v" id="mSession">-</div></div>
-      <div class="metric"><div class="k">当前帧序号</div><div class="v" id="mFrameIdx">-</div></div>
+      <div class="metric"><div class="k">确认异物 IDs</div><div class="v" id="mConfirmed">-</div></div>
     </div>
     <div class="card-title" style="margin-top: 14px; margin-bottom: 8px;"><span>报警记录</span><span class="hint" id="alarmCount"></span></div>
     <div id="alarmList" class="alarm-list"><div class="alarm-empty">暂无报警</div></div>
-    <div class="card-title" style="margin-top: 14px; margin-bottom: 8px;"><span>事件记录</span><span class="hint" id="eventCount"></span></div>
-    <div id="eventList" class="alarm-list"><div class="alarm-empty">暂无事件</div></div>
   </section>
 </main>
 
@@ -339,7 +274,6 @@ const els = {
   resultImg: $('resultImg'), resultEmpty: $('resultEmpty'), frameInfo: $('frameInfo'),
   statePill: $('statePill'), remoteBadge: $('remoteBadge'), remoteText: $('remoteText'),
   alarmList: $('alarmList'), alarmCount: $('alarmCount'),
-  eventList: $('eventList'), eventCount: $('eventCount'),
 };
 
 let currentSource = '';
@@ -348,8 +282,15 @@ let naturalW = 0, naturalH = 0;
 let roiPoints = [];
 let lastVersion = -1;
 let busy = false;
+let paused = false;
+let pausedFrame = 0;
+let pausedSource = '';
+let videoFps = 25;
+let totalFrames = 0;
+let videoMeta = {};
+let lastFrameIdx = 0;
+let seeking = false;
 let lastAlarmKey = '';
-let lastEventKey = '';
 let loadSeq = 0;
 
 function setMessage(text, isErr) {
@@ -399,10 +340,10 @@ function setBusyUI(isBusy) {
   busy = isBusy;
   els.source.disabled = isBusy;
   els.btnStart.disabled = isBusy;
+  $('btnPause').disabled = !isBusy;
   els.btnStop.disabled = !isBusy;
-  ['proc_fps','max_side','diff_backend','dinov2_input','dinov2_layer_idx','dinov2_thresh','dinov2_infer_size',
-   'yolo_conf','yolo_dilate_px','occ_overlap_thresh','diff_thresh','min_debris_area',
-   'verifier','max_frames','alarm_min_sec','alarm_hit_ratio','alarm_max_count','absorb_alpha','stab_enabled','alarm_enabled'].forEach((id) => { $(id).disabled = isBusy; });
+  ['proc_fps','max_side','dinov3_thresh','diff_thresh','min_debris_area',
+   'alarm_min_sec','alarm_enabled'].forEach((id) => { $(id).disabled = isBusy; });
   ['btnUndo','btnClear','btnFull'].forEach((id) => { $(id).disabled = isBusy; });
 }
 
@@ -431,6 +372,11 @@ async function loadSource() {
   if (!source) return;
   const seq = ++loadSeq;
   currentSource = source;
+  lastFrameIdx = 0;
+  if (videoMeta[source]) {
+    videoFps = Number(videoMeta[source].fps) || 25;
+    totalFrames = Number(videoMeta[source].frames) || 0;
+  }
   roiPoints = [];
   previewImg = null;
   naturalW = 0; naturalH = 0;
@@ -477,6 +423,7 @@ async function loadVideos() {
     const d = await r.json();
     els.source.innerHTML = '';
     d.videos.forEach((v) => {
+      videoMeta[v.name] = v;
       const opt = document.createElement('option');
       opt.value = v.name;
       const dur = v.duration ? `${v.duration}s, ` : '';
@@ -491,30 +438,51 @@ async function loadVideos() {
   }
 }
 
+async function loadPreviewAt(frame, clearRoi) {
+  const seq = ++loadSeq;
+  els.roiEmpty.textContent = '正在加载暂停帧...';
+  els.roiEmpty.classList.remove('hidden');
+  try {
+    const imgResp = await fetch(
+      '/api/preview?source=' + encodeURIComponent(currentSource) +
+      '&frame=' + encodeURIComponent(frame) + '&t=' + Date.now()
+    );
+    if (!imgResp.ok) throw new Error('暂停帧加载失败');
+    const blob = await imgResp.blob();
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    await new Promise((resolve, reject) => {
+      img.onload = resolve;
+      img.onerror = () => reject(new Error('暂停帧解码失败'));
+      img.src = url;
+    });
+    if (seq !== loadSeq) return;
+    previewImg = img;
+    naturalW = img.naturalWidth;
+    naturalH = img.naturalHeight;
+    els.canvas.width = naturalW;
+    els.canvas.height = naturalH;
+    if (clearRoi) roiPoints = [];
+    els.roiEmpty.classList.add('hidden');
+    drawCanvas();
+  } catch (e) {
+    if (seq !== loadSeq) return;
+    els.roiEmpty.textContent = '暂停帧加载失败: ' + e.message;
+  }
+}
+
 function collectJob() {
   return {
     source: els.source.value,
     roi: roiPoints,
     proc_fps: Number($('proc_fps').value),
     max_side: parseInt($('max_side').value || '0', 10),
-    diff_backend: $('diff_backend').value,
-    dinov2_input: $('dinov2_input').value,
-    dinov2_layer_idx: parseInt($('dinov2_layer_idx').value, 10),
-    dinov2_thresh: parseFloat($('dinov2_thresh').value),
-    dinov2_infer_size: parseInt($('dinov2_infer_size').value, 10),
-    verifier: $('verifier').value,
-    yolo_conf: parseFloat($('yolo_conf').value || '0.25'),
-    yolo_dilate_px: parseInt($('yolo_dilate_px').value || '20', 10),
-    occ_overlap_thresh: parseFloat($('occ_overlap_thresh').value || '0.3'),
-    diff_thresh: parseInt($('diff_thresh').value || '12', 10),
-    min_debris_area: parseInt($('min_debris_area').value || '150', 10),
-    stab_enabled: $('stab_enabled').checked,
-    max_frames: parseInt($('max_frames').value || '0', 10),
+    dinov3_thresh: parseFloat($('dinov3_thresh').value),
+    diff_thresh: parseInt($('diff_thresh').value || '18', 10),
+    min_debris_area: parseInt($('min_debris_area').value || '40', 10),
     alarm_enabled: $('alarm_enabled').checked,
     alarm_min_sec: parseFloat($('alarm_min_sec').value || '10'),
-    alarm_hit_ratio: parseFloat($('alarm_hit_ratio').value || '0.8'),
-    alarm_max_count: parseInt($('alarm_max_count').value || '3', 10),
-    absorb_alpha: parseFloat($('absorb_alpha').value || '0.05'),
+    start_frame: (paused && pausedSource === els.source.value) ? pausedFrame : 0,
   };
 }
 
@@ -534,6 +502,8 @@ async function startJob() {
       body: JSON.stringify(collectJob()),
     });
     if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
+    paused = false; pausedFrame = 0; pausedSource = '';
+    els.btnStart.textContent = '开始检测';
     setBusyUI(true);
     pollState();
   } catch (e) {
@@ -541,35 +511,99 @@ async function startJob() {
   }
 }
 
+async function pauseJob() {
+  try {
+    setMessage('正在暂停...', false);
+    const r = await fetch('/api/stop', { method: 'POST' });
+    const d = await r.json();
+    paused = true;
+    pausedFrame = Number(d.resume_frame || 0);
+    pausedSource = els.source.value;
+    setBusyUI(false);
+    els.btnStart.textContent = '继续检测（应用新ROI）';
+    setMessage(`已暂停在源帧 #${pausedFrame}；已清空旧 ROI，请在左侧按当前画面重新绘制 ROI 后点击“继续检测”`, false);
+    await loadPreviewAt(pausedFrame, true);
+  } catch (e) {
+    setMessage('暂停失败: ' + e.message, true);
+  }
+}
+
 async function stopJob() {
+  paused = false; pausedFrame = 0; pausedSource = '';
+  els.btnStart.textContent = '开始检测';
   try { await fetch('/api/stop', {method: 'POST'}); } catch (e) {}
+  setBusyUI(false);
+}
+
+function clampSeekFrame(target) {
+  let t = Math.max(0, Math.round(target));
+  if (totalFrames > 0) t = Math.min(totalFrames - 1, t);
+  return t;
+}
+
+async function seekBy(seconds) {
+  if (seeking || !currentSource) return;
+  seeking = true;
+  try {
+    const fps = Number(videoFps) > 0 ? Number(videoFps) : 25;
+    const wasRunning = busy;
+    let baseFrame = paused ? pausedFrame : lastFrameIdx;
+    if (wasRunning) {
+      setMessage('正在停止当前片段并跳转...', false);
+      const r = await fetch('/api/stop', { method: 'POST' });
+      const d = await r.json();
+      baseFrame = Number(d.resume_frame || lastFrameIdx || 0);
+      lastFrameIdx = baseFrame;
+    }
+    const target = clampSeekFrame(baseFrame + seconds * fps);
+    if (wasRunning) {
+      // 运行中快进/后退：清空后端背景与状态机，从目标帧按当前 ROI 自动继续
+      paused = true;
+      pausedFrame = target;
+      pausedSource = els.source.value;
+      setMessage(`已跳转到源帧 #${target}，正在重建背景并继续...`, false);
+      await startJob();
+    } else {
+      // 已暂停/未开始：只移动预览位置并清空 ROI，方便按新画面重画后继续
+      paused = true;
+      pausedFrame = target;
+      pausedSource = els.source.value;
+      setBusyUI(false);
+      els.btnStart.textContent = '继续检测（应用新ROI）';
+      setMessage(`已跳转到源帧 #${target}，请按当前画面重新绘制 ROI 后点击“继续检测”`, false);
+      await loadPreviewAt(target, true);
+    }
+  } catch (e) {
+    setMessage('跳转失败: ' + e.message, true);
+  } finally {
+    seeking = false;
+  }
 }
 
 function renderState(s) {
   const st = s.state || 'idle';
   const active = ['initializing', 'running', 'stopping'].includes(st);
   setBusyUI(active);
-  els.statePill.textContent = st;
-  els.statePill.className = 'state-pill ' + st;
-  if (s.error) setMessage(s.error, true);
-  else if (s.message) setMessage(s.message, false);
+  els.statePill.textContent = paused ? 'paused' : st;
+  els.statePill.className = 'state-pill ' + (paused ? 'stopped' : st);
+  if (!paused) {
+    if (s.error) setMessage(s.error, true);
+    else if (s.message) setMessage(s.message, false);
+  }
 
-  $('mSource').textContent = s.source || '-';
-  $('mResolution').textContent = s.width ? `${s.width}x${s.height}${s.work_width && s.work_width !== s.width ? ' → ' + s.work_width + 'x' + s.work_height : ''} @ ${s.video_fps} fps` : '-';
+  if (s.video_fps) videoFps = Number(s.video_fps) || videoFps;
+  if (s.total_frames) totalFrames = Number(s.total_frames) || totalFrames;
+  if (s.frame_index !== undefined) lastFrameIdx = Number(s.frame_index) || 0;
   $('mProcessed').textContent = s.total_frames ? `${s.processed} / ${s.total_frames}` : `${s.processed || 0}`;
   $('mSpeed').textContent = s.measured_fps ? `${s.measured_fps} 帧/s · ${s.elapsed}s` : '-';
-  $('mStep').textContent = s.step ? `step=${s.step} · proc_fps=${s.proc_fps}` : '-';
   $('mInfer').textContent = s.last_elapsed_ms ? `${s.last_elapsed_ms} ms` : '-';
   $('mConfirmed').textContent = (s.confirmed_ids && s.confirmed_ids.length) ? s.confirmed_ids.join(', ') : '无';
-  $('mTracks').textContent = `${s.num_detections || 0} / ${s.num_tracks || 0}`;
   const tm = s.timings || {};
   if (tm.total_ms !== undefined) {
-    $('mTimings').textContent = `stab ${tm.stab_ms || 0} · yolo ${tm.yolo_ms || 0} · bg ${(tm.bg_fast_ms || 0) + (tm.bg_slow_ms || 0)} · diff ${tm.diff_ms || 0} · state ${tm.state_ms || 0}`;
+    $('mTimings').textContent = `yolo ${tm.yolo_ms || 0} · bg ${tm.bg_ms || 0} · evidence ${tm.evidence_ms || 0} · grid+dino ${tm.grid_dino_ms || 0} · update ${tm.update_ms || 0}`;
   } else {
     $('mTimings').textContent = '-';
   }
-  $('mSession').textContent = s.session_id ? `${s.session_id}${s.session_info && s.session_info.device ? ' · ' + s.session_info.device : ''}` : '-';
-  $('mFrameIdx').textContent = s.processed ? `${s.frame_index}` : '-';
   els.frameInfo.textContent = s.processed ? `第 ${s.processed} 帧 · 源帧 #${s.frame_index}` : (s.message || '未开始');
 
   if (s.version > 0) {
@@ -602,20 +636,6 @@ function renderState(s) {
     }
   }
 
-  const events = s.events_recent || [];
-  const evKey = events.length + ':' + (events.length ? JSON.stringify(events[events.length - 1]) : '');
-  if (evKey !== lastEventKey) {
-    lastEventKey = evKey;
-    els.eventCount.textContent = events.length ? `最近 ${events.length} 条` : '';
-    if (!events.length) {
-      els.eventList.innerHTML = '<div class="alarm-empty">暂无事件</div>';
-    } else {
-      els.eventList.innerHTML = events.slice().reverse().map((e) => {
-        const cls = e.type === 'obstacle_cleared' ? 'event-item cleared' : 'event-item';
-        return `<div class="${cls}">[${e.time}] ${e.text || ''}</div>`;
-      }).join('');
-    }
-  }
 }
 
 async function pollState() {
@@ -643,8 +663,15 @@ async function pollHealth() {
   }
 }
 
-els.source.addEventListener('change', loadSource);
+els.source.addEventListener('change', () => {
+  paused = false; pausedFrame = 0; pausedSource = '';
+  els.btnStart.textContent = '开始检测';
+  loadSource();
+});
 els.btnStart.addEventListener('click', startJob);
+$('btnBack').addEventListener('click', () => seekBy(-10));
+$('btnForward').addEventListener('click', () => seekBy(10));
+$('btnPause').addEventListener('click', pauseJob);
 els.btnStop.addEventListener('click', stopJob);
 $('btnUndo').addEventListener('click', () => {
   if (busy || !roiPoints.length) return;

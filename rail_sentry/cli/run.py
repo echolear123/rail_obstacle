@@ -17,7 +17,7 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 from rail_sentry.config import AppConfig  # noqa: E402
-from rail_sentry.core.background import median_background  # noqa: E402
+from rail_sentry.core.math_tools import median_background  # noqa: E402
 from rail_sentry.core.pipeline import DebrisPipeline  # noqa: E402
 from rail_sentry.io.alarm_saver import AlarmSaver  # noqa: E402
 from rail_sentry.io.recorder import VideoRecorder  # noqa: E402
@@ -50,21 +50,12 @@ def build_parser():
     p.add_argument("--save-video", default="", help="保存标注结果视频路径")
     p.add_argument("--alarm-dir", default="", help="报警截图目录，覆盖配置")
     p.add_argument("--no-alarm", action="store_true", help="关闭报警截图落盘")
-    p.add_argument("--no-stab", action="store_true", help="关闭 ORB 前置防抖")
-    p.add_argument("--verifier", default=None, choices=["xfeat", "akaze", "orb", "none"], help="二阶段纹理复核器")
-    p.add_argument("--diff-backend", default=None, choices=["classic", "dinov2", "dinov3"], help="背景差分后端")
-    p.add_argument("--dinov2-thresh", type=float, default=None, help="DINOv2 语义余弦距离阈值，默认 0.30")
-    p.add_argument("--dinov2-size", type=int, default=None, help="DINOv2 推理尺寸（14 的倍数），默认 700")
-    p.add_argument("--dinov2-input", default=None, choices=["current", "bg_fast"], help="DINOv2 差分输入：current=当前帧 vs 慢背景，bg_fast=快背景 vs 慢背景")
-    p.add_argument("--dinov3-thresh", type=float, default=None, help="DINOv3 语义余弦距离阈值，默认 0.30")
-    p.add_argument("--dinov3-size", type=int, default=None, help="DINOv3 推理尺寸（16 的倍数），默认 704")
-    p.add_argument("--dinov3-layer", type=int, default=None, help="DINOv3 取特征层，默认 8")
+    p.add_argument("--dinov3-thresh", type=float, default=None, help="DINOv3 复核余弦距离阈值，默认 0.15")
+    p.add_argument("--dinov3-layer", type=int, default=None, help="DINOv3 复核取特征层，默认 8")
     p.add_argument("--max-frames", type=int, default=None, help="仅处理前 N 个推理帧")
     p.add_argument("--cooldown", type=float, default=None, help="报警截图冷却秒数")
     p.add_argument("--alarm-min-sec", type=float, default=None, help="报警滑窗最短持续秒数（同一 track id），默认 10")
     p.add_argument("--alarm-hit-ratio", type=float, default=None, help="报警滑窗命中比例阈值，默认 0.8")
-    p.add_argument("--alarm-max-count", type=int, default=None, help="同一障碍物最多连续报警次数，默认 3")
-    p.add_argument("--absorb-alpha", type=float, default=None, help="达到报警上限后区域吸收进慢背景的 alpha，默认 0.05")
     return p
 
 
@@ -88,22 +79,8 @@ def main(argv=None):
         cfg.alarm.save_dir = args.alarm_dir
     if args.no_alarm:
         cfg.alarm.enabled = False
-    if args.no_stab:
-        cfg.stab.enabled = False
-    if args.verifier is not None:
-        cfg.verifier.backend = args.verifier
-    if args.diff_backend is not None:
-        cfg.background.diff_backend = args.diff_backend
-    if args.dinov2_thresh is not None:
-        cfg.background.dinov2_thresh = args.dinov2_thresh
-    if args.dinov2_size is not None:
-        cfg.background.dinov2_infer_size = args.dinov2_size
-    if args.dinov2_input is not None:
-        cfg.background.dinov2_input = args.dinov2_input
     if args.dinov3_thresh is not None:
         cfg.background.dinov3_thresh = args.dinov3_thresh
-    if args.dinov3_size is not None:
-        cfg.background.dinov3_infer_size = args.dinov3_size
     if args.dinov3_layer is not None:
         cfg.background.dinov3_layer_idx = args.dinov3_layer
     if args.max_frames is not None:
@@ -114,10 +91,6 @@ def main(argv=None):
         cfg.alarm.min_duration_sec = args.alarm_min_sec
     if args.alarm_hit_ratio is not None:
         cfg.alarm.window_hit_ratio = args.alarm_hit_ratio
-    if args.alarm_max_count is not None:
-        cfg.alarm.max_count = args.alarm_max_count
-    if args.absorb_alpha is not None:
-        cfg.background.absorb_alpha = args.absorb_alpha
 
     source_str = cfg.source
     source_id = derive_source_id(source_str)
@@ -194,11 +167,11 @@ def main(argv=None):
         try:
             for pkt in src.iter_frames(proc_fps):
                 if pkt.reset:
-                    # RTSP 重连：重新采样背景并重置防抖/状态机，ROI 保持不变
+                    # RTSP 重连：重新采样背景并重置状态机，ROI 保持不变
                     new_frames = src.collect_frames(n_samples, sample_step)
                     if new_frames:
                         pipeline.set_roi(roi, median_background(new_frames))
-                        print("[INFO] RTSP 重连后已重新初始化背景/防抖/状态机")
+                        print("[INFO] RTSP 重连后已重新初始化背景/状态机")
                     continue
 
                 res = pipeline.process(pkt.frame)
@@ -226,7 +199,7 @@ def main(argv=None):
                     roi = new_roi
                     seg_file = roi_file.replace(".json", f"_f{pkt.index}.json")
                     save_roi(seg_file, new_roi, source=source_str, width=w, height=h)
-                    print(f"[INFO] 帧 {pkt.index}: ROI 已更新，背景/防抖/状态机已重置（ROI 另存 {seg_file}）")
+                    print(f"[INFO] 帧 {pkt.index}: ROI 已更新，背景/状态机已重置（ROI 另存 {seg_file}）")
 
                 if cfg.runtime.max_frames > 0 and proc_cnt >= cfg.runtime.max_frames:
                     break

@@ -65,7 +65,6 @@ _STATE = {
     "measured_fps": 0.0,
     "confirmed_ids": [],
     "alarms_recent": [],
-    "events_recent": [],
     "tracks": [],
     "has_alarm": False,
     "num_tracks": 0,
@@ -81,29 +80,20 @@ class JobParams(BaseModel):
     roi: list = Field(default_factory=list)
     proc_fps: float = 3.0
     max_side: int = 960
-    diff_backend: str = "dinov2"
-    dinov2_input: str = "bg_fast"
-    dinov2_layer_idx: int = 5
-    dinov2_thresh: float = 0.35
-    dinov2_infer_size: int = 700
     dinov3_layer_idx: int = 8
-    dinov3_thresh: float = 0.10
-    dinov3_infer_size: int = 1024
-    verifier: str = "xfeat"
+    dinov3_thresh: float = 0.15
     yolo_conf: float = 0.25
     yolo_dilate_px: int = 20
     occ_overlap_thresh: float = 0.3
-    diff_thresh: int = 12
-    min_debris_area: int = 150
-    stab_enabled: bool = True
+    diff_thresh: int = 18
+    min_debris_area: int = 40
     init_sample_frames: int = 10
     init_sample_step: int = 2
+    start_frame: int = 0
     max_frames: int = 0
     alarm_enabled: bool = True
     alarm_min_sec: float = 10.0
     alarm_hit_ratio: float = 0.8
-    alarm_max_count: int = 3
-    absorb_alpha: float = 0.05
 
 
 class RoiReq(BaseModel):
@@ -136,6 +126,33 @@ def _encode_jpeg_b64(img, quality=95):
     if not ok:
         raise RuntimeError("JPEG 编码失败")
     return base64.b64encode(buf.tobytes()).decode("ascii")
+
+
+def _draw_local_ann(frame_bgr, roi_pts, tracks, alarms):
+    vis = frame_bgr.copy()
+    h, w = vis.shape[:2]
+    if roi_pts:
+        cv2.polylines(vis, [np.asarray(roi_pts, dtype=np.int32)], True, (255, 255, 0), 1)
+    alarm_ids = {int(a["track_id"]) for a in (alarms or [])}
+    for t in (tracks or []):
+        if t.get("status") != "Confirmed":
+            continue
+        x1, y1, x2, y2 = [int(v) for v in t["bbox"]]
+        tid = int(t["id"])
+        if tid in alarm_ids:
+            color, label = (0, 0, 255), f"OBSTACLE #{tid}"
+            thick = 3
+        else:
+            color, label = (0, 165, 255), f"TRACK #{tid}"
+            thick = 2
+        cv2.rectangle(vis, (x1, y1), (x2, y2), color, thick)
+        cv2.putText(vis, label, (x1, max(25, y1 - 10)),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2)
+    if alarms:
+        cv2.rectangle(vis, (0, 0), (w, 55), (0, 0, 255), -1)
+        cv2.putText(vis, "ALARM: OBSTACLE DETECTED ON ROAD!", (20, 38),
+                    cv2.FONT_HERSHEY_SIMPLEX, 1.0, (255, 255, 255), 3)
+    return vis
 
 
 def _decode_jpeg_b64(data: str):
@@ -197,29 +214,18 @@ def _build_server_config(job: JobParams) -> dict:
     cfg["alarm"]["enabled"] = False
     cfg["alarm"]["min_duration_sec"] = float(job.alarm_min_sec)
     cfg["alarm"]["window_hit_ratio"] = float(job.alarm_hit_ratio)
-    cfg["alarm"]["max_count"] = int(job.alarm_max_count)
 
     cfg["model"]["conf"] = float(job.yolo_conf)
 
     bg = cfg["background"]
-    bg["absorb_alpha"] = float(job.absorb_alpha)
     bg["yolo_dilate_px"] = int(job.yolo_dilate_px)
     bg["occ_overlap_thresh"] = float(job.occ_overlap_thresh)
     bg["diff_thresh"] = int(job.diff_thresh)
     bg["min_debris_area"] = int(job.min_debris_area)
-    bg["diff_backend"] = job.diff_backend
-    bg["dinov2_input"] = job.dinov2_input
-    bg["dinov2_layer_idx"] = int(job.dinov2_layer_idx)
-    bg["dinov2_thresh"] = float(job.dinov2_thresh)
-    bg["dinov2_infer_size"] = int(job.dinov2_infer_size)
     bg["dinov3_layer_idx"] = int(job.dinov3_layer_idx)
     bg["dinov3_thresh"] = float(job.dinov3_thresh)
-    bg["dinov3_infer_size"] = int(job.dinov3_infer_size)
     bg["init_sample_frames"] = max(1, int(job.init_sample_frames))
     bg["init_sample_step"] = max(1, int(job.init_sample_step))
-
-    cfg["verifier"]["backend"] = job.verifier
-    cfg["stab"]["enabled"] = bool(job.stab_enabled)
     return cfg
 
 
@@ -229,26 +235,20 @@ def _validate_job(job: JobParams):
         raise HTTPException(status_code=400, detail="ROI 至少需要 3 个点")
     if job.proc_fps <= 0:
         raise HTTPException(status_code=400, detail="proc_fps 必须大于 0")
-    if job.diff_backend not in ("classic", "dinov2", "dinov3"):
-        raise HTTPException(status_code=400, detail="diff_backend 只能是 classic/dinov2/dinov3")
-    if job.dinov2_input not in ("current", "bg_fast"):
-        raise HTTPException(status_code=400, detail="dinov2_input 只能是 current/bg_fast")
-    if job.verifier not in ("xfeat", "akaze", "orb", "none"):
-        raise HTTPException(status_code=400, detail="verifier 只能是 xfeat/akaze/orb/none")
-    if job.dinov2_layer_idx < 1 or job.dinov2_layer_idx > 12:
-        raise HTTPException(status_code=400, detail="dinov2_layer_idx 范围 1~12")
+    if job.dinov3_layer_idx < 1 or job.dinov3_layer_idx > 12:
+        raise HTTPException(status_code=400, detail="dinov3_layer_idx 范围 1~12")
+    if job.dinov3_thresh < 0:
+        raise HTTPException(status_code=400, detail="dinov3_thresh 不能为负")
     if job.max_frames < 0:
         raise HTTPException(status_code=400, detail="max_frames 不能为负")
+    if job.start_frame < 0:
+        raise HTTPException(status_code=400, detail="start_frame 不能为负")
     if job.max_side < 0 or (0 < job.max_side < 160):
         raise HTTPException(status_code=400, detail="max_side 需为 0（原始分辨率）或 >=160")
     if job.alarm_min_sec < 0:
         raise HTTPException(status_code=400, detail="alarm_min_sec 不能为负")
     if not (0.0 <= job.alarm_hit_ratio <= 1.0):
         raise HTTPException(status_code=400, detail="alarm_hit_ratio 范围 0~1")
-    if job.alarm_max_count < 1:
-        raise HTTPException(status_code=400, detail="alarm_max_count 至少为 1")
-    if not (0.0 < job.absorb_alpha <= 1.0):
-        raise HTTPException(status_code=400, detail="absorb_alpha 范围 (0, 1]")
     if not (0.0 <= job.yolo_conf <= 1.0):
         raise HTTPException(status_code=400, detail="yolo_conf 范围 0~1")
     if job.yolo_dilate_px < 0:
@@ -311,7 +311,6 @@ def _worker(job: JobParams, stop_event: threading.Event):
             measured_fps=0.0,
             confirmed_ids=[],
             alarms_recent=[],
-            events_recent=[],
             tracks=[],
             has_alarm=False,
             num_tracks=0,
@@ -320,17 +319,22 @@ def _worker(job: JobParams, stop_event: threading.Event):
             timings={},
         )
 
-        # 1) 采集初始化背景帧（与原 CLI 一致：按 step 抽 frame 后交给服务端中值建底图）
+        start_frame = max(0, int(job.start_frame))
+        if total > 0 and start_frame >= total:
+            raise RuntimeError(f"起始帧 {start_frame} 超出视频总帧数 {total}")
+
+        # 1) 采集初始化背景帧（从起始帧开始按 step 抽 frame 后交给服务端中值建底图）
         n_samples = max(1, int(job.init_sample_frames))
         sample_step = max(1, int(job.init_sample_step))
         init_frames = []
-        idx = 0
+        idx = start_frame
+        cap.set(cv2.CAP_PROP_POS_FRAMES, start_frame)
         while len(init_frames) < n_samples:
             if stop_event.is_set():
                 raise RuntimeError("用户停止")
             if not cap.grab():
                 break
-            if idx % sample_step == 0:
+            if (idx - start_frame) % sample_step == 0:
                 ok, fr = cap.retrieve()
                 if not ok or fr is None:
                     break
@@ -347,8 +351,8 @@ def _worker(job: JobParams, stop_event: threading.Event):
         session_id = start_resp["session_id"]
         _update_state(session_id=session_id, session_info=start_resp)
 
-        # 2) 回到起点按 proc_fps 跳帧推理
-        cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+        # 2) 从起始帧按 proc_fps 跳帧推理（暂停后重画 ROI 会从暂停帧重新初始化背景/状态机）
+        cap.set(cv2.CAP_PROP_POS_FRAMES, start_frame)
         step_out = max(1, int(round(fps / max(float(job.proc_fps), 0.1))))
 
         saver = None
@@ -365,9 +369,8 @@ def _worker(job: JobParams, stop_event: threading.Event):
         )
         started_at = time.time()
         recent_alarms = []
-        recent_events = []
         proc = 0
-        idx = 0
+        idx = start_frame
 
         while not stop_event.is_set():
             if job.max_frames > 0 and proc >= job.max_frames:
@@ -375,7 +378,7 @@ def _worker(job: JobParams, stop_event: threading.Event):
                 break
             if not cap.grab():
                 break
-            if idx % step_out == 0:
+            if (idx - start_frame) % step_out == 0:
                 ok, frame = cap.retrieve()
                 if not ok or frame is None:
                     break
@@ -383,10 +386,15 @@ def _worker(job: JobParams, stop_event: threading.Event):
                     break
 
                 frame_work = prepare_frame(frame)
-                raw_b64 = _encode_jpeg_b64(frame_work, 90)
+                raw_b64 = _encode_jpeg_b64(frame_work, 75)
                 resp = client.send_frame(session_id, raw_b64, idx)
-                ann_jpeg = base64.b64decode(resp["jpeg"])
-                ann = cv2.imdecode(np.frombuffer(ann_jpeg, np.uint8), cv2.IMREAD_COLOR)
+                if resp.get("jpeg"):
+                    ann_jpeg = base64.b64decode(resp["jpeg"])
+                    ann = cv2.imdecode(np.frombuffer(ann_jpeg, np.uint8), cv2.IMREAD_COLOR)
+                else:
+                    ann = _draw_local_ann(frame_work, roi_work, resp.get("tracks"), resp.get("alarms"))
+                    _, buf = cv2.imencode(".jpg", ann, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
+                    ann_jpeg = buf.tobytes()
 
                 if saver is not None and resp.get("alarms") and ann is not None:
                     for a in resp["alarms"]:
@@ -398,33 +406,6 @@ def _worker(job: JobParams, stop_event: threading.Event):
                             score=float(a.get("score", 0.0)),
                         )
                         saver.maybe_save(ann, frame_work, alarm)
-
-                for ev in resp.get("events") or []:
-                    ev_type = ev.get("type")
-                    item = {
-                        "time": time.strftime("%H:%M:%S"),
-                        "type": ev_type,
-                        "record_id": int(ev.get("record_id", 0)),
-                        "track_id": int(ev.get("track_id", 0)),
-                        "bbox": [int(v) for v in ev.get("bbox", [])],
-                        "frame_index": int(ev.get("frame_index", 0)),
-                    }
-                    if ev_type == "ref_saved" and ev.get("jpeg"):
-                        refs_dir = ROOT / "data" / "alarm_refs" / Path(job.source).stem
-                        refs_dir.mkdir(parents=True, exist_ok=True)
-                        fname = (f"rec{item['record_id']}_track{item['track_id']}"
-                                 f"_f{item['frame_index']}_bg_before.jpg")
-                        ref_path = refs_dir / fname
-                        ref_path.write_bytes(base64.b64decode(ev["jpeg"]))
-                        item["text"] = f"已保存障碍物原背景 #{item['record_id']}（track #{item['track_id']}）"
-                        item["image"] = str(ref_path)
-                    elif ev_type == "obstacle_cleared":
-                        item["text"] = f"障碍物消失，复核匹配原背景，恢复慢背景 #{item['record_id']}"
-                    else:
-                        item["text"] = f"事件 {ev_type} #{item['record_id']}"
-                    recent_events.append(item)
-                    if len(recent_events) > 30:
-                        recent_events = recent_events[-30:]
 
                 proc += 1
                 elapsed = max(1e-6, time.time() - started_at)
@@ -449,7 +430,6 @@ def _worker(job: JobParams, stop_event: threading.Event):
                     measured_fps=round(proc / elapsed, 2),
                     confirmed_ids=resp.get("confirmed_ids", []),
                     alarms_recent=recent_alarms,
-                    events_recent=recent_events,
                     tracks=resp.get("tracks", []),
                     has_alarm=bool(resp.get("has_alarm")),
                     num_tracks=int(resp.get("num_tracks", 0)),
@@ -488,18 +468,20 @@ def api_videos():
 
 
 @app.get("/api/preview")
-def api_preview(source: str):
+def api_preview(source: str, frame: int = 0):
     p = _video_path(source)
     cap = cv2.VideoCapture(str(p))
     if not cap.isOpened():
         raise HTTPException(status_code=404, detail="无法打开视频")
-    ok, frame = cap.read()
+    if frame > 0:
+        cap.set(cv2.CAP_PROP_POS_FRAMES, int(frame))
+    ok, frame_img = cap.read()
     cap.release()
-    if not ok or frame is None:
-        raise HTTPException(status_code=404, detail="无法读取首帧")
-    ok, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
+    if not ok or frame_img is None:
+        raise HTTPException(status_code=404, detail="无法读取预览帧")
+    ok, buf = cv2.imencode(".jpg", frame_img, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
     if not ok:
-        raise HTTPException(status_code=500, detail="首帧编码失败")
+        raise HTTPException(status_code=500, detail="预览帧编码失败")
     return Response(buf.tobytes(), media_type="image/jpeg",
                     headers={"Cache-Control": "no-store"})
 
@@ -585,7 +567,6 @@ def api_start(job: JobParams):
             measured_fps=0.0,
             confirmed_ids=[],
             alarms_recent=[],
-            events_recent=[],
             tracks=[],
             has_alarm=False,
             num_tracks=0,
@@ -601,9 +582,17 @@ def api_start(job: JobParams):
 
 @app.post("/api/stop")
 def api_stop():
+    global _worker_thread
     _stop_event.set()
     _update_state(message="正在停止...")
-    return {"ok": True}
+    th = _worker_thread
+    if th is not None and th.is_alive():
+        th.join(timeout=10.0)
+    with _state_lock:
+        resume_frame = int(_STATE.get("frame_index", 0))
+        source = _STATE.get("source", "")
+    _update_state(message="已停止")
+    return {"ok": True, "resume_frame": resume_frame, "source": source}
 
 
 def main():

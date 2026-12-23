@@ -22,7 +22,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from rail_sentry.config import AppConfig  # noqa: E402
-from rail_sentry.core.background import median_background  # noqa: E402
+from rail_sentry.core.math_tools import median_background  # noqa: E402
 from rail_sentry.core.pipeline import DebrisPipeline  # noqa: E402
 
 app = FastAPI(title="Rail Sentry Inference Backend", version="0.1.0")
@@ -157,9 +157,8 @@ def start_session(req: StartSessionReq):
             init_frames = [_decode_b64_image(s) for s in req.init_frames]
             roi = np.asarray(req.roi, dtype=np.int32)
             print(
-                f"[SERVER] 开始会话: backend={cfg.background.diff_backend} "
-                f"dinov2_input={cfg.background.dinov2_input} layer={cfg.background.dinov2_layer_idx} "
-                f"thresh={cfg.background.dinov2_thresh} verifier={cfg.verifier.backend} "
+                f"[SERVER] 开始会话: bg=heteroscedastic grid=logodds verifier=dinov3 "
+                f"layer={cfg.background.dinov3_layer_idx} thresh={cfg.background.dinov3_thresh} "
                 f"device={cfg.model.device} init_frames={len(init_frames)} roi={roi.tolist()}",
                 flush=True,
             )
@@ -176,8 +175,6 @@ def start_session(req: StartSessionReq):
             "height": _session.height,
             "device": _session.device,
             "init_frames": len(req.init_frames),
-            "diff_backend": _session.cfg.background.diff_backend,
-            "dinov2_input": _session.cfg.background.dinov2_input,
         }
 
 
@@ -200,7 +197,8 @@ def process_frame(req: FrameReq):
             res, tracks, alarms, elapsed_ms = _session.process(frame)
             pipeline_timings = dict(_session.pipeline.last_timings)
             t_proc = time.perf_counter()
-            ann_b64 = _encode_jpeg_b64(res.ann, quality=85)
+            # 标注帧改由本机直接绘制，服务端不再编码/回传整张标注大图
+            ann_b64 = ""
             t_enc = time.perf_counter()
         except HTTPException:
             raise
@@ -215,13 +213,6 @@ def process_frame(req: FrameReq):
         }
         timings.update(pipeline_timings)
 
-        events = []
-        for ev in getattr(_session.pipeline, "last_events", []) or []:
-            item = {k: v for k, v in ev.items() if k != "patch"}
-            if "patch" in ev and ev["patch"] is not None:
-                item["jpeg"] = _encode_jpeg_b64(ev["patch"], quality=85)
-            events.append(item)
-
         return {
             "session_id": _session.id,
             "server_frame_index": int(res.frame_index),
@@ -231,7 +222,6 @@ def process_frame(req: FrameReq):
             "height": _session.height,
             "alarms": alarms,
             "tracks": tracks,
-            "events": events,
             "confirmed_ids": sorted(int(v) for v in _session.pipeline.confirmed_ids),
             "has_alarm": bool(res.has_alarm),
             "num_detections": len(res.detections),

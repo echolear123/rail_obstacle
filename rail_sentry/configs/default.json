@@ -3,46 +3,26 @@
   "model": {
     "yolo_model": "weights/yolo26n.pt",
     "yolo_classes": [0, 1, 2, 3, 5, 6, 7],
-    "tracker": "bytetrack.yaml",
     "conf": 0.25,
     "device": ""
   },
   "background": {
     "init_sample_frames": 10,
     "init_sample_step": 2,
-    "bg_fast_alpha": 0.08,
     "bg_slow_alpha": 0.002,
-    "absorb_alpha": 0.05,
-    "diff_thresh": 12,
-    "min_debris_area": 150,
+    "diff_thresh": 18,
+    "min_debris_area": 40,
     "yolo_dilate_px": 20,
     "occ_overlap_thresh": 0.3,
-    "diff_backend": "classic",
-    "dinov2_model": "weights/dinov2/dinov2_vits14_pretrain.pth",
-    "dinov2_infer_size": 700,
-    "dinov2_thresh": 0.30,
-    "dinov2_layer_idx": 8,
-    "dinov2_input": "current",
     "dinov3_model": "weights/dinov3/vit_small_patch16_dinov3_lvd1689m/model.safetensors",
-    "dinov3_infer_size": 1024,
-    "dinov3_thresh": 0.10,
-    "dinov3_layer_idx": 8
+    "dinov3_layer_idx": 8,
+    "dinov3_thresh": 0.15
   },
   "temporal": {
     "confirm_sec": 1.0,
     "max_occlusion_sec": 15.0,
-    "max_miss_sec": 0.6,
+    "max_miss_sec": 1.2,
     "verify_recheck_sec": 1.0
-  },
-  "stab": {
-    "enabled": true,
-    "max_shift_px": 25.0
-  },
-  "verifier": {
-    "backend": "xfeat",
-    "inlier_ratio": 0.35,
-    "xfeat_dirs": ["weights/xfeat_hub"],
-    "allow_remote": false
   },
   "alarm": {
     "enabled": true,
@@ -51,8 +31,7 @@
     "save_crop": true,
     "save_raw": false,
     "min_duration_sec": 10.0,
-    "window_hit_ratio": 0.8,
-    "max_count": 3
+    "window_hit_ratio": 0.8
   },
   "runtime": {
     "proc_fps": 3.0,

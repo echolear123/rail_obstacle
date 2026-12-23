@@ -139,7 +139,7 @@ def target_size_mult16(h, w, infer_size=704):
 
 
 def preprocess_bgr(img_bgr, th, tw, device):
-    rgb = cv2.cvtColor(cv2.resize(img_bgr, (tw, th), interpolation=cv2.INTER_CUBIC), cv2.COLOR_BGR2RGB)
+    rgb = cv2.cvtColor(cv2.resize(img_bgr, (tw, th), interpolation=cv2.INTER_LINEAR), cv2.COLOR_BGR2RGB)
     x = torch.from_numpy(rgb).float().permute(2, 0, 1) / 255.0
     mean = torch.tensor([0.485, 0.456, 0.406]).view(3, 1, 1)
     std = torch.tensor([0.229, 0.224, 0.225]).view(3, 1, 1)
