@@ -36,7 +36,11 @@ class BackgroundConfig:
     yolo_dilate_px: int = 20
     # 候选框与车辆/行人掩码重叠比例超过该阈值时，视为被动态目标遮挡：丢弃候选/冻结轨迹
     occ_overlap_thresh: float = 0.3
+    # 背景模型：全局光度对齐 / 结构校验
+    global_shift_ratio: float = 0.35
+    zncc_thresh: float = 0.72
     # 二阶段 DINOv3 复核模型配置
+    dino_verify_enabled: bool = False  # 当前默认关闭 DINO 复核（置 True 恢复）
     dinov3_model: str = "weights/dinov3/vit_small_patch16_dinov3_lvd1689m/model.safetensors"
     dinov3_layer_idx: int = 8
     dinov3_thresh: float = 0.15
@@ -48,6 +52,7 @@ class TemporalConfig:
     max_occlusion_sec: float = 15.0
     max_miss_sec: float = 1.2
     verify_recheck_sec: float = 1.0
+    confirm_verify_hits: int = 1  # DINOv3 单次通过即 Confirmed（连续拒识 2 次才允许背景吸收）
 
 
 @dataclass
@@ -61,6 +66,55 @@ class AlarmConfig:
     # 且窗口内命中比例 >= window_hit_ratio，才触发报警
     min_duration_sec: float = 10.0
     window_hit_ratio: float = 0.8
+
+
+@dataclass
+class NoiseFilterConfig:
+    """空间持久化轨迹记忆与闪烁/形变噪点过滤器配置（候选框级 CPU 逻辑）。"""
+    enabled: bool = True
+    dormant_ttl_sec: float = 25.0
+    window_sec: float = 15.0
+    mute_sec: float = 20.0
+    match_dist_px: float = 28.0
+    occ_guard_ratio: float = 0.15
+    small_area_max_px: float = 900.0
+    quant_area_tol_px: float = 32.0
+    flicker_revivals_thresh: int = 3
+    area_jump_ratio: float = 0.35
+    size_reversal_thresh: int = 3
+    area_cv_thresh: float = 0.45
+    y_only_luma_min: float = 12.0
+    y_only_chroma_max: float = 6.0
+    chroma_protect_thresh: float = 12.0
+
+
+@dataclass
+class BayesConfig:
+    """粗格子光质置信度 + 自适应快慢双背景 + 贝叶斯后验分级（L0~L3）参数。"""
+    tile_px: int = 16
+    overexp_luma: float = 242.0
+    underexp_luma: float = 18.0
+    tile_instab_thresh: float = 10.0
+    global_heal_ratio: float = 0.25
+    alpha_fast: float = 0.15
+    alpha_slow_min: float = 0.0005
+    alpha_slow_max: float = 0.015
+    alpha_heal: float = 0.25
+    z_fast_stable: float = 2.4
+    lane_a_area_px: float = 1600.0
+    prior_L_a: float = -1.10
+    prior_L_b: float = -2.44
+    dino_llr_gain: float = 8.0
+    flicker_llr: float = -1.10
+    size_rev_llr: float = -0.75
+    p_l1: float = 0.30
+    p_l2: float = 0.70
+    p_l3: float = 0.92
+    min_sec_l2_a: float = 2.5
+    min_sec_l2_b: float = 5.0
+    min_sec_l3_a: float = 5.0
+    min_sec_l3_b: float = 10.0
+    min_tile_conf_b: float = 0.55
 
 
 @dataclass
@@ -85,6 +139,8 @@ class AppConfig:
     background: BackgroundConfig = field(default_factory=BackgroundConfig)
     temporal: TemporalConfig = field(default_factory=TemporalConfig)
     alarm: AlarmConfig = field(default_factory=AlarmConfig)
+    noise_filter: NoiseFilterConfig = field(default_factory=NoiseFilterConfig)
+    bayes: BayesConfig = field(default_factory=BayesConfig)
     runtime: RuntimeConfig = field(default_factory=RuntimeConfig)
     rtsp: RtspConfig = field(default_factory=RtspConfig)
 
