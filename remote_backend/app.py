@@ -157,8 +157,7 @@ def start_session(req: StartSessionReq):
             init_frames = [_decode_b64_image(s) for s in req.init_frames]
             roi = np.asarray(req.roi, dtype=np.int32)
             print(
-                f"[SERVER] 开始会话: bg=heteroscedastic grid=logodds verifier=dinov3 "
-                f"layer={cfg.background.dinov3_layer_idx} thresh={cfg.background.dinov3_thresh} "
+                f"[SERVER] 开始会话: bg=simple_slow grid=sliding_window "
                 f"device={cfg.model.device} init_frames={len(init_frames)} roi={roi.tolist()}",
                 flush=True,
             )
